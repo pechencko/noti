@@ -20,7 +20,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.provider.Settings
 import android.util.TypedValue
 import android.text.format.DateFormat
 import java.util.Date
@@ -38,16 +37,30 @@ class LockscreenOverlayManager(
     private val expandedPackages = mutableSetOf<String>()
     private val keyguardHandler = Handler(Looper.getMainLooper())
     private var keyguardPollRunning = false
+    private var keyguardWasLocked = false
+    private var keyguardPollCount = 0
     private val keyguardPoll = object : Runnable {
         override fun run() {
             if (!keyguardPollRunning) return
-            if (!keyguardManager.isKeyguardLocked) {
-                isExpanded = false
-                removeWindow()
+            if (!screenIsOn) {
                 stopKeyguardPolling()
                 return
             }
-            keyguardHandler.postDelayed(this, 500)
+            if (keyguardManager.isKeyguardLocked) {
+                if (!keyguardWasLocked) {
+                    keyguardWasLocked = true
+                    render()
+                }
+                keyguardHandler.postDelayed(this, KEYGUARD_POLL_INTERVAL_MS)
+            } else if (keyguardWasLocked) {
+                isExpanded = false
+                removeWindow()
+                stopKeyguardPolling()
+            } else if (++keyguardPollCount < MAX_KEYGUARD_POLL_COUNT) {
+                keyguardHandler.postDelayed(this, KEYGUARD_POLL_INTERVAL_MS)
+            } else {
+                stopKeyguardPolling()
+            }
         }
     }
 
@@ -66,7 +79,6 @@ class LockscreenOverlayManager(
 
     fun onScreenOn() {
         screenIsOn = true
-        render()
         startKeyguardPolling()
     }
 
@@ -83,7 +95,7 @@ class LockscreenOverlayManager(
 
     private fun render() {
         if (!screenIsOn || !keyguardManager.isKeyguardLocked ||
-            activeStacks.isEmpty() || !Settings.canDrawOverlays(context)
+            activeStacks.isEmpty()
         ) {
             removeWindow()
             return
@@ -107,7 +119,10 @@ class LockscreenOverlayManager(
     private fun startKeyguardPolling() {
         if (keyguardPollRunning) return
         keyguardPollRunning = true
+        keyguardWasLocked = keyguardManager.isKeyguardLocked
+        keyguardPollCount = 0
         keyguardHandler.removeCallbacks(keyguardPoll)
+        if (keyguardWasLocked) render()
         keyguardHandler.post(keyguardPoll)
     }
 
@@ -119,7 +134,7 @@ class LockscreenOverlayManager(
     private fun createLayoutParams(expanded: Boolean) = WindowManager.LayoutParams(
         if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.MATCH_PARENT,
         if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -363,5 +378,7 @@ class LockscreenOverlayManager(
 
     private companion object {
         const val TAG = "LockscreenOverlay"
+        const val KEYGUARD_POLL_INTERVAL_MS = 250L
+        const val MAX_KEYGUARD_POLL_COUNT = 40
     }
 }

@@ -1,10 +1,11 @@
 <resources>
     <string name="app_name">Mini NotiStar</string>
     <string name="settings_title">Mini NotiStar</string>
-    <string name="settings_description">Разрешите доступ, чтобы показывать уведомления на экране блокировки.</string>
+    <string name="settings_description">Включите доступ к уведомлениям и службу плашки в специальных возможностях.</string>
     <string name="permission_notifications">Доступ к уведомлениям</string>
-    <string name="permission_overlay">Поверх других окон</string>
+    <string name="permission_lock_screen_overlay">Плашка на экране блокировки</string>
     <string name="permission_battery">Отключить оптимизацию батареи</string>
+    <string name="accessibility_service_description">Показывает плашку Mini NotiStar на экране блокировки. Служба не читает содержимое экрана и не выполняет действия.</string>
     <string name="overlay_title">Уведомления</string>
     <string name="empty_notifications">Новых уведомлений нет</string>
     <string name="more_notifications">+%1$d</string>

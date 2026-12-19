@@ -10,44 +10,28 @@ import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
 
 class NotiListenerService : NotificationListenerService() {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var overlayManager: LockscreenOverlayManager
-    private var screenReceiverRegistered = false
-
-    private val screenReceiver = object : BroadcastReceiver() {
+    private val openNotificationReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> overlayManager.onScreenOff()
-                Intent.ACTION_SCREEN_ON -> overlayManager.onScreenOn()
-                Intent.ACTION_USER_PRESENT -> overlayManager.onUserPresent()
+            val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY) ?: return
+            try {
+                cancelNotification(key)
+            } catch (exception: RuntimeException) {
+                Log.e(TAG, "Could not cancel notification: $key", exception)
+            } finally {
+                NotiRepository.remove(key)
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-        overlayManager = LockscreenOverlayManager(this, ::openNotification)
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }
+        val filter = IntentFilter(ACTION_OPEN_NOTIFICATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(openNotificationReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(screenReceiver, filter)
-        }
-        screenReceiverRegistered = true
-        serviceScope.launch {
-            NotiRepository.stacks.collect { overlayManager.showStacks(it) }
+            registerReceiver(openNotificationReceiver, filter)
         }
     }
 
@@ -101,29 +85,14 @@ class NotiListenerService : NotificationListenerService() {
         )
     }
 
-    private fun openNotification(entry: NotificationEntry) {
-        try {
-            entry.contentIntent?.send()
-        } catch (exception: android.app.PendingIntent.CanceledException) {
-            Log.w(TAG, "Notification content intent is no longer available: ${entry.key}", exception)
-        }
-        try {
-            cancelNotification(entry.key)
-        } catch (exception: RuntimeException) {
-            Log.e(TAG, "Could not cancel notification: ${entry.key}", exception)
-        } finally {
-            NotiRepository.remove(entry.key)
-        }
-    }
-
     override fun onDestroy() {
-        if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
-        overlayManager.destroy()
-        serviceScope.cancel()
+        unregisterReceiver(openNotificationReceiver)
         super.onDestroy()
     }
 
     private companion object {
         const val TAG = "NotiListenerService"
+        const val ACTION_OPEN_NOTIFICATION = "com.example.customnotistar.OPEN_NOTIFICATION"
+        const val EXTRA_NOTIFICATION_KEY = "notification_key"
     }
 }

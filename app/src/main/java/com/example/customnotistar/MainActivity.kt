@@ -37,13 +37,8 @@ class MainActivity : Activity() {
         content.addView(permissionButton(R.string.permission_notifications) {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         })
-        content.addView(permissionButton(R.string.permission_overlay) {
-            startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-            )
+        content.addView(permissionButton(R.string.permission_lock_screen_overlay) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         content.addView(permissionButton(R.string.permission_battery) {
             startActivity(

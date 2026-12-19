@@ -178,7 +178,7 @@ class LockscreenOverlayManager(
                 ).apply {
                     leftMargin = dp(18)
                     rightMargin = dp(18)
-                    bottomMargin = 0
+                    bottomMargin = dp(COMPACT_BOTTOM_SAFE_DP)
                 }
             )
         }
@@ -216,8 +216,7 @@ class LockscreenOverlayManager(
 
     private fun createLayoutParams(expanded: Boolean) = WindowManager.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
-        if (expanded) ViewGroup.LayoutParams.MATCH_PARENT
-        else ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -226,7 +225,7 @@ class LockscreenOverlayManager(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = if (expanded) Gravity.TOP or Gravity.START else Gravity.BOTTOM
-        y = if (expanded) 0 else dp(FINGERPRINT_SAFE_AREA_DP)
+        y = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
             blurBehindRadius = BLUR_BEHIND_RADIUS
@@ -287,7 +286,7 @@ class LockscreenOverlayManager(
     private fun createExpandedPanel(): LinearLayout {
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(34), dp(18), dp(FINGERPRINT_SAFE_AREA_DP))
+            setPadding(dp(18), dp(34), dp(18), dp(COMPACT_BOTTOM_SAFE_DP))
             background = rounded(sheetBackground(), dp(28))
         }
         installCollapseSwipe(panel)
@@ -770,6 +769,25 @@ class LockscreenOverlayManager(
         }
         val height = expandedWindowHeightPx().toFloat()
         val progress = (distance / height).coerceIn(0f, 1f)
+        val total = activeStacks.sumOf { it.notifications.size }
+        val targetLimit = if (total <= INITIAL_VISIBLE_NOTIFICATIONS) {
+            total
+        } else {
+            val revealProgress = ((progress - COMPACT_REVEAL_START) /
+                (1f - COMPACT_REVEAL_START)).coerceIn(0f, 1f)
+            val batches = kotlin.math.ceil(
+                revealProgress * kotlin.math.ceil(total.toDouble() / REVEAL_BATCH_SIZE).toDouble()
+            ).toInt()
+            (INITIAL_VISIBLE_NOTIFICATIONS + batches * REVEAL_BATCH_SIZE).coerceAtMost(total)
+        }
+        if (targetLimit != visibleNotificationLimit) {
+            val previousKeys = visibleNotificationKeys()
+            visibleNotificationLimit = targetLimit
+            val newlyVisible = visibleNotificationKeys() - previousKeys
+            if (newlyVisible.isNotEmpty()) {
+                updateExpandedContent(animateKeys = newlyVisible, scrollToBottom = true)
+            }
+        }
         expandedPanel?.apply {
             translationY = height - distance.coerceIn(0f, height)
             alpha = progress
@@ -942,6 +960,8 @@ class LockscreenOverlayManager(
         const val MAX_KEYGUARD_WAIT_COUNT = 40
         const val BLUR_BEHIND_RADIUS = 80
         const val FINGERPRINT_SAFE_AREA_DP = 144
+        const val COMPACT_BOTTOM_SAFE_DP = 96
+        const val COMPACT_REVEAL_START = 0.12f
         const val INITIAL_VISIBLE_NOTIFICATIONS = 2
         const val REVEAL_BATCH_SIZE = 2
         const val REVEAL_SWIPE_THRESHOLD_DP = 28

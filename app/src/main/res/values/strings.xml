@@ -7,7 +7,6 @@
     <string name="permission_battery">Отключить оптимизацию батареи</string>
     <string name="accessibility_service_description">Показывает плашку Mini NotiStar на экране блокировки. Служба не читает содержимое экрана и не выполняет действия.</string>
     <string name="overlay_title">Уведомления</string>
-    <string name="dismiss_overlay">Готово</string>
     <string name="more_notifications">+%1$d</string>
     <string name="notification_count">%1$d шт.</string>
     <string name="show_less">Свернуть</string>

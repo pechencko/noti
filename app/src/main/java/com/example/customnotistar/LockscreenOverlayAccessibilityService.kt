@@ -57,7 +57,11 @@ class LockscreenOverlayAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            overlayManager.onWindowStateChanged()
+        }
+    }
 
     private fun openNotification(entry: NotificationEntry) {
         val pendingIntent = entry.contentIntent ?: return

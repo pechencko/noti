@@ -56,8 +56,9 @@ class LockscreenOverlayManager(
 
     private val waitForKeyguard = object : Runnable {
         override fun run() {
-            if (!screenIsOn || keyguardManager.isKeyguardLocked) {
-                if (screenIsOn && activeStacks.isNotEmpty()) showWindow()
+            if (!screenIsOn) return
+            if (isLockscreenVisible()) {
+                if (activeStacks.isNotEmpty()) showWindow()
                 return
             }
             if (++keyguardWaitCount < MAX_KEYGUARD_WAIT_COUNT) {
@@ -91,7 +92,7 @@ class LockscreenOverlayManager(
         }
         val presentPackages = activeStacks.mapTo(mutableSetOf()) { it.packageName }
         expandedPackages.retainAll(presentPackages)
-        if (!screenIsOn || !keyguardManager.isKeyguardLocked || activeStacks.isEmpty()) {
+        if (!isLockscreenVisible() || activeStacks.isEmpty()) {
             removeWindow()
             return
         }
@@ -119,10 +120,19 @@ class LockscreenOverlayManager(
         screenIsOn = true
         keyguardHandler.removeCallbacks(waitForKeyguard)
         keyguardWaitCount = 0
-        if (keyguardManager.isKeyguardLocked) {
+        if (isLockscreenVisible()) {
             if (activeStacks.isNotEmpty()) showWindow()
         } else {
             keyguardHandler.post(waitForKeyguard)
+        }
+    }
+
+    fun onWindowStateChanged() {
+        if (!isLockscreenVisible()) {
+            removeWindow()
+        } else if (activeStacks.isNotEmpty()) {
+            keyguardHandler.removeCallbacks(waitForKeyguard)
+            showWindow()
         }
     }
 
@@ -140,7 +150,7 @@ class LockscreenOverlayManager(
 
     private fun showWindow() {
         if (root != null) return
-        if (!screenIsOn || !keyguardManager.isKeyguardLocked || activeStacks.isEmpty()) return
+        if (!isLockscreenVisible() || activeStacks.isEmpty()) return
         val overlay = buildOverlay()
         root = overlay
         try {
@@ -299,15 +309,32 @@ class LockscreenOverlayManager(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        header.addView(TextView(context).apply {
-            text = context.getString(R.string.dismiss_overlay)
-            setTextColor(secondaryTextColor())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setOnClickListener { collapse() }
-        })
         panel.addView(header)
-        val scroll = ScrollView(context).apply {
+        installCollapseSwipe(header)
+        val scroll = object : ScrollView(context) {
+            private var downX = 0f
+            private var downY = 0f
+
+            override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x
+                        downY = event.y
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.x - downX
+                        val dy = event.y - downY
+                        if (scrollY == 0 && dy > dp(COLLAPSE_SWIPE_THRESHOLD_DP) &&
+                            dy > kotlin.math.abs(dx)
+                        ) {
+                            collapse()
+                            return true
+                        }
+                    }
+                }
+                return super.onInterceptTouchEvent(event)
+            }
+        }.apply {
             clipToPadding = false
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_ALWAYS
@@ -448,6 +475,7 @@ class LockscreenOverlayManager(
             private var downY = 0f
             private var startTranslation = 0f
             private var swiping = false
+            private var draggingExpand = false
 
             override fun onTouch(view: View, event: MotionEvent): Boolean {
                 when (event.actionMasked) {
@@ -456,22 +484,39 @@ class LockscreenOverlayManager(
                         downY = event.rawY
                         startTranslation = foreground.translationX
                         swiping = false
+                        draggingExpand = false
                         return true
                     }
                     MotionEvent.ACTION_MOVE -> {
+                        if (!isLockscreenVisible()) {
+                            removeWindow()
+                            return true
+                        }
                         val dx = event.rawX - downX
                         val dy = event.rawY - downY
-                        if (kotlin.math.abs(dx) > dp(8) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        if (compact && -dy > dp(12) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                            swiping = false
+                            if (!draggingExpand) draggingExpand = beginExpandDrag()
+                            if (draggingExpand) updateExpandDrag(-dy)
+                        } else if (kotlin.math.abs(dx) > dp(8) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                             swiping = true
                         }
                         if (swiping) foreground.translationX = (startTranslation + dx).coerceIn(-frame.width.toFloat(), 0f)
                         return true
                     }
                     MotionEvent.ACTION_UP -> {
+                        if (!isLockscreenVisible()) {
+                            removeWindow()
+                            return true
+                        }
                         val dx = event.rawX - downX
                         val dy = event.rawY - downY
-                        if (compact && -dy > dp(44) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
-                            expand()
+                        if (draggingExpand) {
+                            finishExpandDrag(-dy)
+                        } else if (compact && kotlin.math.abs(dy) > dp(12) &&
+                            kotlin.math.abs(dy) > kotlin.math.abs(dx)
+                        ) {
+                            return true
                         } else if (dx < -frame.width * FULL_SWIPE_FRACTION) {
                             dismissRow(entry, frame)
                         } else if (startTranslation < 0 && event.x > frame.width - dp(ACTION_REVEAL_DP)) {
@@ -492,7 +537,8 @@ class LockscreenOverlayManager(
                         return true
                     }
                     MotionEvent.ACTION_CANCEL -> {
-                        foreground.animate().translationX(startTranslation)
+                        if (draggingExpand) settleExpanded()
+                        else foreground.animate().translationX(startTranslation)
                             .setDuration(SWIPE_SETTLE_MS).start()
                         return true
                     }
@@ -630,48 +676,107 @@ class LockscreenOverlayManager(
         return card
     }
 
-    private fun expand() {
-        val frame = root ?: return
-        if (isExpanded || !keyguardManager.isKeyguardLocked) return
+    private fun beginExpandDrag(): Boolean {
+        val frame = root ?: return false
+        if (isExpanded || !isLockscreenVisible()) return false
         compactCard?.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         isExpanded = true
         updateExpandedContent(animateAll = true, scrollToBottom = true)
-        val params = createLayoutParams(expanded = true)
         try {
-            windowManager.updateViewLayout(frame, params)
+            windowManager.updateViewLayout(frame, createLayoutParams(expanded = true))
         } catch (exception: WindowManager.BadTokenException) {
             isExpanded = false
             Log.w(TAG, "Could not expand lockscreen notifications", exception)
-            return
+            return false
+        } catch (exception: SecurityException) {
+            isExpanded = false
+            Log.e(TAG, "Could not expand lockscreen notifications", exception)
+            return false
         }
         compactCard?.visibility = View.GONE
         scrim?.apply {
             visibility = View.VISIBLE
             alpha = 0f
-        }?.animate()
-            ?.alpha(1f)
-            ?.setDuration(OVERLAY_ANIMATION_MS)
-            ?.setInterpolator(DecelerateInterpolator())
-            ?.start()
+        }
         expandedPanel?.apply {
             visibility = View.VISIBLE
-            translationY = context.resources.displayMetrics.heightPixels.toFloat()
+            translationY = screenHeightPx()
             alpha = 0f
-        }?.animate()
+        }
+        return true
+    }
+
+    private fun updateExpandDrag(distance: Float) {
+        if (!isExpanded || !isLockscreenVisible()) {
+            onWindowStateChanged()
+            return
+        }
+        val height = screenHeightPx()
+        val progress = (distance / height).coerceIn(0f, 1f)
+        expandedPanel?.apply {
+            translationY = height - distance.coerceIn(0f, height)
+            alpha = progress
+        }
+        scrim?.alpha = maxScrimAlpha() * progress
+    }
+
+    private fun finishExpandDrag(distance: Float) {
+        if (!isLockscreenVisible()) {
+            removeWindow()
+        } else if (distance / screenHeightPx() >= EXPAND_SETTLE_FRACTION) {
+            settleExpanded()
+        } else {
+            collapse()
+        }
+    }
+
+    private fun settleExpanded() {
+        if (!isLockscreenVisible()) {
+            removeWindow()
+            return
+        }
+        expandedPanel?.animate()
             ?.translationY(0f)
             ?.alpha(1f)
             ?.setDuration(OVERLAY_ANIMATION_MS)
             ?.setInterpolator(android.view.animation.OvershootInterpolator(0.65f))
             ?.start()
+        scrim?.animate()
+            ?.alpha(maxScrimAlpha())
+            ?.setDuration(OVERLAY_ANIMATION_MS)
+            ?.setInterpolator(DecelerateInterpolator())
+            ?.start()
+    }
+
+    private fun installCollapseSwipe(view: View) {
+        var downY = 0f
+        view.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = event.rawY
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (event.rawY - downY > dp(COLLAPSE_SWIPE_THRESHOLD_DP)) collapse()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
     }
 
     private fun collapse() {
         val frame = root ?: return
         if (!isExpanded) return
+        if (!isLockscreenVisible()) {
+            removeWindow()
+            return
+        }
         expandedPanel?.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         isExpanded = false
         expandedPanel?.animate()
-            ?.translationY(context.resources.displayMetrics.heightPixels.toFloat())
+            ?.translationY(screenHeightPx())
             ?.alpha(0f)
             ?.setDuration(COLLAPSE_ANIMATION_MS)
             ?.setInterpolator(DecelerateInterpolator())
@@ -695,6 +800,8 @@ class LockscreenOverlayManager(
             windowManager.updateViewLayout(frame, createLayoutParams(expanded))
         } catch (exception: WindowManager.BadTokenException) {
             Log.w(TAG, "Could not update lockscreen overlay layout", exception)
+        } catch (exception: SecurityException) {
+            Log.e(TAG, "Could not update lockscreen overlay layout", exception)
         }
     }
 
@@ -724,6 +831,14 @@ class LockscreenOverlayManager(
         activeStacks.asSequence()
             .flatMap { it.notifications.asSequence() }
             .maxByOrNull { it.postedAt }
+
+    private fun isLockscreenVisible() =
+        screenIsOn && keyguardManager.isKeyguardLocked && keyguardManager.isDeviceLocked
+
+    private fun screenHeightPx() = context.resources.displayMetrics.heightPixels.toFloat()
+
+    private fun maxScrimAlpha() =
+        if (isNightMode()) 165f / 255f else 118f / 255f
 
     private fun isNightMode() =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -770,6 +885,8 @@ class LockscreenOverlayManager(
         const val CARD_ANIMATION_MS = 180L
         const val OVERLAY_ANIMATION_MS = 300L
         const val COLLAPSE_ANIMATION_MS = 220L
+        const val EXPAND_SETTLE_FRACTION = 0.18f
+        const val COLLAPSE_SWIPE_THRESHOLD_DP = 56
         const val STACK_UPDATE_DEBOUNCE_MS = 60L
         const val PREVIEW_STACK_SIZE = 2
         const val ACTION_REVEAL_DP = 176

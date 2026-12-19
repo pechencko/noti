@@ -11,7 +11,5 @@
     <string name="notification_count">%1$d шт.</string>
     <string name="show_less">Свернуть</string>
     <string name="private_notification">Содержимое скрыто на экране блокировки</string>
-    <string name="manage_notification">Управлять</string>
-    <string name="clear_notification">Очистить</string>
     <string name="unlock_to_open">Разблокируйте устройство, чтобы открыть уведомление</string>
 </resources>

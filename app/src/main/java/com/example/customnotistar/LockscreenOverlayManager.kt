@@ -129,12 +129,13 @@ class LockscreenOverlayManager(
     }
 
     fun onWindowStateChanged() {
-        if (!isLockscreenVisible()) {
-            removeWindow()
-        } else if (activeStacks.isNotEmpty()) {
-            keyguardHandler.removeCallbacks(waitForKeyguard)
-            showWindow()
-        }
+        keyguardHandler.postDelayed({
+            if (!isLockscreenVisible()) {
+                removeWindow()
+            } else if (activeStacks.isNotEmpty()) {
+                showWindow()
+            }
+        }, WINDOW_STATE_DEBOUNCE_MS)
     }
 
     fun onUserPresent() {
@@ -185,6 +186,10 @@ class LockscreenOverlayManager(
             setBackgroundColor(Color.TRANSPARENT)
             alpha = 0f
             visibility = View.GONE
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_UP) collapse()
+                true
+            }
         }.also {
             frame.addView(
                 it,
@@ -211,7 +216,7 @@ class LockscreenOverlayManager(
 
     private fun createLayoutParams(expanded: Boolean) = WindowManager.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
-        if (expanded) (screenHeightPx().toInt() - dp(FINGERPRINT_SAFE_AREA_DP)).coerceAtLeast(dp(240))
+        if (expanded) ViewGroup.LayoutParams.MATCH_PARENT
         else ViewGroup.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
@@ -220,9 +225,9 @@ class LockscreenOverlayManager(
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
-        gravity = Gravity.BOTTOM or Gravity.START
-        y = dp(FINGERPRINT_SAFE_AREA_DP)
-        if (expanded && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        gravity = if (expanded) Gravity.TOP or Gravity.START else Gravity.BOTTOM
+        y = if (expanded) 0 else dp(FINGERPRINT_SAFE_AREA_DP)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
             blurBehindRadius = BLUR_BEHIND_RADIUS
         }
@@ -240,36 +245,6 @@ class LockscreenOverlayManager(
         remainingCount: Int = 0
     ): FrameLayout {
         val frame = FrameLayout(context)
-        fun actions(alignment: Int, clearFirst: Boolean) = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or alignment
-            val manage = {
-                actionButton(R.string.manage_notification, Color.rgb(92, 102, 122)) {
-                    manageNotifications(entry.packageName)
-                }
-            }
-            val clear = {
-                actionButton(R.string.clear_notification, Color.rgb(235, 65, 75)) {
-                    dismissRow(entry, frame)
-                }
-            }
-            if (clearFirst) {
-                addView(clear())
-                addView(manage())
-            } else {
-                addView(manage())
-                addView(clear())
-            }
-        }
-        frame.addView(actions(Gravity.START, clearFirst = true), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        frame.addView(actions(Gravity.END, clearFirst = false), FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-
         val foreground = notificationContent(entry, compact).apply {
             setPadding(dp(if (compact) 13 else 8), dp(if (compact) 12 else 9), dp(8), dp(if (compact) 12 else 9))
             background = rounded(cardBackground(), dp(if (compact) 24 else 18))
@@ -312,7 +287,7 @@ class LockscreenOverlayManager(
     private fun createExpandedPanel(): LinearLayout {
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(34), dp(18), dp(20))
+            setPadding(dp(18), dp(34), dp(18), dp(FINGERPRINT_SAFE_AREA_DP))
             background = rounded(sheetBackground(), dp(28))
         }
         installCollapseSwipe(panel)
@@ -615,27 +590,19 @@ class LockscreenOverlayManager(
                             return true
                         } else if (kotlin.math.abs(dx) > frame.width * FULL_SWIPE_FRACTION) {
                             dismissRow(entry, frame, direction = if (dx > 0) 1 else -1)
-                        } else if (startTranslation < 0 && event.x > frame.width - dp(ACTION_REVEAL_DP)) {
-                            if (event.x > frame.width - dp(CLEAR_ACTION_WIDTH_DP)) dismissRow(entry, frame)
-                            else manageNotifications(entry.packageName)
-                        } else if (startTranslation > 0 && event.x < dp(ACTION_REVEAL_DP)) {
-                            if (event.x < dp(CLEAR_ACTION_WIDTH_DP)) dismissRow(entry, frame)
-                            else manageNotifications(entry.packageName)
                         } else if (kotlin.math.abs(dy) > dp(8) &&
                             kotlin.math.abs(dy) > kotlin.math.abs(dx)
                         ) {
+                            if (!compact) {
+                                if (dy > 0f) collapse()
+                                else revealMoreNotifications()
+                            }
                             return true
-                        } else if (startTranslation > 0 && dx < -dp(SWIPE_REVEAL_THRESHOLD_DP)) {
-                            foreground.animate().translationX(0f)
-                                .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
-                        } else if (startTranslation < 0 && dx > dp(SWIPE_REVEAL_THRESHOLD_DP)) {
-                            foreground.animate().translationX(0f)
-                                .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
                         } else if (dx < -dp(SWIPE_REVEAL_THRESHOLD_DP)) {
-                            foreground.animate().translationX(-dp(ACTION_REVEAL_DP).toFloat())
+                            foreground.animate().translationX(0f)
                                 .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
                         } else if (dx > dp(SWIPE_REVEAL_THRESHOLD_DP)) {
-                            foreground.animate().translationX(dp(ACTION_REVEAL_DP).toFloat())
+                            foreground.animate().translationX(0f)
                                 .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
                         } else if (!swiping) {
                             onNotificationClick(entry)
@@ -688,17 +655,6 @@ class LockscreenOverlayManager(
         return preview
     }
 
-    private fun actionButton(label: Int, background: Int, action: () -> Unit) =
-        TextView(context).apply {
-            text = context.getString(label)
-            setTextColor(primaryTextColor())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            gravity = Gravity.CENTER
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setBackgroundColor(background)
-            setOnClickListener { action() }
-        }
-
     private fun dismissRow(entry: NotificationEntry, row: View, direction: Int = -1) {
         row.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         row.animate()
@@ -708,14 +664,6 @@ class LockscreenOverlayManager(
             .setDuration(DELETE_ANIMATION_MS)
             .withEndAction { onNotificationDismiss(entry) }
             .start()
-    }
-
-    private fun manageNotifications(packageName: String) {
-        context.startActivity(
-            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
     }
 
     private fun notificationContent(entry: NotificationEntry, compact: Boolean): LinearLayout {
@@ -948,10 +896,10 @@ class LockscreenOverlayManager(
     private fun screenHeightPx() = context.resources.displayMetrics.heightPixels.toFloat()
 
     private fun expandedWindowHeightPx() =
-        (screenHeightPx().toInt() - dp(FINGERPRINT_SAFE_AREA_DP)).coerceAtLeast(dp(240))
+        screenHeightPx().toInt().coerceAtLeast(dp(240))
 
     private fun maxScrimAlpha() =
-        if (isNightMode()) 165f / 255f else 118f / 255f
+        0f
 
     private fun isNightMode() =
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -1005,6 +953,7 @@ class LockscreenOverlayManager(
         const val EXPAND_SETTLE_FRACTION = 0.14f
         const val COLLAPSE_SWIPE_THRESHOLD_DP = 56
         const val STACK_UPDATE_DEBOUNCE_MS = 60L
+        const val WINDOW_STATE_DEBOUNCE_MS = 80L
         const val PREVIEW_STACK_SIZE = 2
         const val ACTION_REVEAL_DP = 176
         const val CLEAR_ACTION_WIDTH_DP = 80

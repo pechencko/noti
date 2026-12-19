@@ -124,7 +124,7 @@ class LockscreenOverlayManager(
         if (isLockscreenVisible()) {
             if (activeStacks.isNotEmpty()) showWindow()
         } else {
-            keyguardHandler.post(waitForKeyguard)
+            removeWindow()
         }
     }
 
@@ -216,7 +216,8 @@ class LockscreenOverlayManager(
 
     private fun createLayoutParams(expanded: Boolean) = WindowManager.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT,
+        if (expanded) ViewGroup.LayoutParams.MATCH_PARENT
+        else ViewGroup.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -290,19 +291,6 @@ class LockscreenOverlayManager(
             background = rounded(sheetBackground(), dp(28))
         }
         installCollapseSwipe(panel)
-        val header = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(0), dp(4), dp(16))
-        }
-        header.addView(TextView(context).apply {
-            text = context.getString(R.string.overlay_title)
-            setTextColor(primaryTextColor())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        panel.addView(header)
-        installCollapseSwipe(header)
         val scroll = object : ScrollView(context) {
             private var downX = 0f
             private var downY = 0f
@@ -429,20 +417,6 @@ class LockscreenOverlayManager(
                 }
             } else {
                 group.addView(createStackPreview(visibleStack))
-            }
-
-            if (expanded && visibleStack.notifications.size > 1) {
-                group.addView(TextView(context).apply {
-                    text = context.getString(R.string.show_less)
-                    setTextColor(accentColor())
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setPadding(dp(50), dp(10), dp(8), dp(6))
-                    setOnClickListener {
-                        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
-                        expandedPackages.remove(stack.packageName)
-                        updateExpandedContent()
-                    }
-                })
             }
 
             val animatePreview = !expanded &&
@@ -926,7 +900,7 @@ class LockscreenOverlayManager(
         if (isNightMode()) Color.argb(214, 38, 40, 47) else Color.argb(214, 248, 248, 252)
 
     private fun sheetBackground() =
-        if (isNightMode()) Color.argb(198, 22, 23, 28) else Color.argb(198, 238, 239, 244)
+        if (isNightMode()) Color.argb(52, 22, 23, 28) else Color.argb(52, 238, 239, 244)
 
     private fun groupBackground() =
         if (isNightMode()) Color.argb(205, 39, 41, 48) else Color.argb(210, 255, 255, 255)

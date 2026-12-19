@@ -7,6 +7,8 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.PowerManager
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -34,6 +36,20 @@ class LockscreenOverlayManager(
     private var isExpanded = false
     private var screenIsOn = context.getSystemService(PowerManager::class.java).isInteractive
     private val expandedPackages = mutableSetOf<String>()
+    private val keyguardHandler = Handler(Looper.getMainLooper())
+    private var keyguardPollRunning = false
+    private val keyguardPoll = object : Runnable {
+        override fun run() {
+            if (!keyguardPollRunning) return
+            if (!keyguardManager.isKeyguardLocked) {
+                isExpanded = false
+                removeWindow()
+                stopKeyguardPolling()
+                return
+            }
+            keyguardHandler.postDelayed(this, 500)
+        }
+    }
 
     fun showStacks(stacks: List<AppNotiStack>) {
         activeStacks = stacks
@@ -44,20 +60,24 @@ class LockscreenOverlayManager(
 
     fun onScreenOff() {
         screenIsOn = false
+        stopKeyguardPolling()
         removeWindow()
     }
 
     fun onScreenOn() {
         screenIsOn = true
         render()
+        startKeyguardPolling()
     }
 
     fun onUserPresent() {
         isExpanded = false
+        stopKeyguardPolling()
         removeWindow()
     }
 
     fun destroy() {
+        stopKeyguardPolling()
         removeWindow()
     }
 
@@ -84,13 +104,27 @@ class LockscreenOverlayManager(
         }
     }
 
+    private fun startKeyguardPolling() {
+        if (keyguardPollRunning) return
+        keyguardPollRunning = true
+        keyguardHandler.removeCallbacks(keyguardPoll)
+        keyguardHandler.post(keyguardPoll)
+    }
+
+    private fun stopKeyguardPolling() {
+        keyguardPollRunning = false
+        keyguardHandler.removeCallbacks(keyguardPoll)
+    }
+
     private fun createLayoutParams(expanded: Boolean) = WindowManager.LayoutParams(
         if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.MATCH_PARENT,
         if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = if (expanded) Gravity.TOP or Gravity.START else Gravity.BOTTOM

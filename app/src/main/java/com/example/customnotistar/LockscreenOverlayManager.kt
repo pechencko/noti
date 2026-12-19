@@ -1,7 +1,9 @@
 package com.example.customnotistar
 
 import android.app.KeyguardManager
+import android.app.Notification
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -27,7 +29,8 @@ import java.util.Date
 
 class LockscreenOverlayManager(
     private val context: Context,
-    private val onNotificationClick: (NotificationEntry) -> Unit
+    private val onNotificationClick: (NotificationEntry) -> Unit,
+    private val onNotificationDismiss: (NotificationEntry) -> Unit
 ) {
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private val keyguardManager = context.getSystemService(KeyguardManager::class.java)
@@ -42,6 +45,8 @@ class LockscreenOverlayManager(
     private var isExpanded = false
     private var screenIsOn = context.getSystemService(PowerManager::class.java).isInteractive
     private var keyguardWaitCount = 0
+    private var lastNewestPostedAt = Long.MIN_VALUE
+    private var lastNewestKey: String? = null
     private var pendingStacks: List<AppNotiStack>? = null
     private val applyPendingStacks = Runnable {
         val stacks = pendingStacks ?: return@Runnable
@@ -68,8 +73,23 @@ class LockscreenOverlayManager(
     }
 
     private fun applyStacks(stacks: List<AppNotiStack>) {
-        activeStacks = stacks
-        val presentPackages = stacks.mapTo(mutableSetOf()) { it.packageName }
+        activeStacks = stacks.mapNotNull { stack ->
+            val visibleNotifications = stack.notifications.filter {
+                it.visibility != android.app.Notification.VISIBILITY_SECRET
+            }
+            if (visibleNotifications.isEmpty()) null else {
+                stack.copy(notifications = visibleNotifications)
+            }
+        }
+        val latest = latestNotification()
+        val isNewNotification = latest != null &&
+            latest.key != lastNewestKey &&
+            latest.postedAt >= lastNewestPostedAt
+        if (latest != null && latest.postedAt >= lastNewestPostedAt) {
+            lastNewestPostedAt = latest.postedAt
+            lastNewestKey = latest.key
+        }
+        val presentPackages = activeStacks.mapTo(mutableSetOf()) { it.packageName }
         expandedPackages.retainAll(presentPackages)
         if (!screenIsOn || !keyguardManager.isKeyguardLocked || activeStacks.isEmpty()) {
             removeWindow()
@@ -80,7 +100,12 @@ class LockscreenOverlayManager(
             showWindow()
         } else {
             updateCompactCard()
-            if (isExpanded) updateExpandedContent()
+            if (isExpanded) {
+                updateExpandedContent(
+                    animateKey = latest?.key.takeIf { isNewNotification },
+                    scrollToBottom = isNewNotification
+                )
+            }
         }
     }
 
@@ -146,7 +171,7 @@ class LockscreenOverlayManager(
             )
         }
         scrim = View(context).apply {
-            setBackgroundColor(Color.argb(168, 12, 14, 20))
+            setBackgroundColor(if (isNightMode()) Color.argb(165, 8, 9, 12) else Color.argb(118, 18, 19, 24))
             alpha = 0f
             visibility = View.GONE
             setOnClickListener { collapse() }
@@ -191,28 +216,61 @@ class LockscreenOverlayManager(
         }
     }
 
-    private fun createCompactCard(): LinearLayout {
-        val latest = activeStacks.first().notifications.first()
-        val card = notificationContent(latest, compact = true).apply {
-            setPadding(dp(13), dp(12), dp(13), dp(12))
-            background = rounded(Color.argb(244, 30, 32, 38), dp(24))
-            elevation = dp(8).toFloat()
-        }
+    private fun createCompactCard(): View {
+        val latest = latestNotification() ?: return View(context)
         val remaining = activeStacks.sumOf { it.notifications.size } - 1
-        if (remaining > 0) {
-            card.addView(TextView(context).apply {
-                text = context.getString(R.string.more_notifications, remaining)
+        return notificationRow(latest, compact = true, remainingCount = remaining)
+    }
+
+    private fun notificationRow(
+        entry: NotificationEntry,
+        compact: Boolean = false,
+        remainingCount: Int = 0
+    ): FrameLayout {
+        val frame = FrameLayout(context)
+        val actionBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        }
+        actionBar.addView(actionButton(R.string.manage_notification, Color.rgb(92, 102, 122)) {
+            manageNotifications(entry.packageName)
+        })
+        actionBar.addView(actionButton(R.string.clear_notification, Color.rgb(235, 65, 75)) {
+            dismissRow(entry, frame)
+        })
+        frame.addView(actionBar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        val foreground = notificationContent(entry, compact).apply {
+            setPadding(dp(if (compact) 13 else 8), dp(if (compact) 12 else 9), dp(8), dp(if (compact) 12 else 9))
+            background = rounded(cardBackground(), dp(if (compact) 24 else 18))
+            elevation = dp(2).toFloat()
+        }
+        frame.addView(foreground, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        if (remainingCount > 0) {
+            frame.addView(TextView(context).apply {
+                text = context.getString(R.string.more_notifications, remainingCount)
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(9), dp(5), dp(9), dp(5))
-                background = rounded(Color.rgb(77, 93, 250), dp(14))
-            }, LinearLayout.LayoutParams(
+                background = rounded(accentColor(), dp(14))
+                isClickable = false
+            }, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.CENTER_VERTICAL })
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = dp(5)
+                rightMargin = dp(7)
+            })
         }
-        installCompactGesture(card, latest)
-        return card
+        installRowSwipe(frame, foreground, entry, compact)
+        return frame
     }
 
     private fun updateCompactCard() {
@@ -228,6 +286,7 @@ class LockscreenOverlayManager(
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(34), dp(18), dp(20))
+            background = rounded(sheetBackground(), dp(28))
         }
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -236,13 +295,13 @@ class LockscreenOverlayManager(
         }
         header.addView(TextView(context).apply {
             text = context.getString(R.string.overlay_title)
-            setTextColor(Color.WHITE)
+            setTextColor(primaryTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 27f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(TextView(context).apply {
             text = context.getString(R.string.dismiss_overlay)
-            setTextColor(Color.LTGRAY)
+            setTextColor(secondaryTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { collapse() }
@@ -250,11 +309,13 @@ class LockscreenOverlayManager(
         panel.addView(header)
         val scroll = ScrollView(context).apply {
             clipToPadding = false
-            isFillViewport = false
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_ALWAYS
         }
         expandedScrollView = scroll
         val list = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
         }
         scroll.addView(list)
         panel.addView(scroll, LinearLayout.LayoutParams(
@@ -266,9 +327,15 @@ class LockscreenOverlayManager(
         return panel
     }
 
-    private fun updateExpandedContent(animateRows: Boolean = false) {
+    private fun updateExpandedContent(
+        animateAll: Boolean = false,
+        animatePackage: String? = null,
+        animateKey: String? = null,
+        scrollToBottom: Boolean = false
+    ) {
         val list = expandedPanel?.tag as? LinearLayout ?: return
         val scrollY = expandedScrollView?.scrollY ?: 0
+        var animatedRows = 0
         for (index in 0 until list.childCount) {
             cancelAnimations(list.getChildAt(index))
         }
@@ -277,56 +344,46 @@ class LockscreenOverlayManager(
             val expanded = stack.packageName in expandedPackages
             val group = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(Color.argb(225, 35, 38, 45), dp(22))
+                background = rounded(groupBackground(), dp(22))
                 setPadding(dp(12), dp(12), dp(12), dp(12))
             }
             group.addView(createGroupHeader(stack, expanded))
-
-            val visibleCount = if (expanded) {
-                stack.notifications.size
-            } else {
-                minOf(stack.notifications.size, DEFAULT_VISIBLE_PER_APP)
-            }
-            stack.notifications.take(visibleCount).forEachIndexed { index, entry ->
-                val row = notificationRow(entry)
-                group.addView(row, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(if (index == 0) 4 else 6)
-                })
-                if (animateRows && index > 0 && index < ANIMATED_STACK_LIMIT) {
-                    row.alpha = 0f
-                    row.translationY = dp(10).toFloat()
-                    row.animate()
-                        .alpha(1f)
-                        .translationY(0f)
-                        .setStartDelay(index * CASCADE_DELAY_MS)
-                        .setDuration(CARD_ANIMATION_MS)
-                        .setInterpolator(DecelerateInterpolator())
-                        .start()
-                }
-            }
-
-            val hiddenCount = stack.notifications.size - visibleCount
-            if (hiddenCount > 0) {
-                group.addView(TextView(context).apply {
-                    text = context.getString(R.string.more_from_app, hiddenCount)
-                    setTextColor(Color.rgb(175, 184, 255))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setPadding(dp(54), dp(10), dp(8), dp(6))
-                    setOnClickListener {
-                        expandedPackages.add(stack.packageName)
-                        updateExpandedContent(animateRows = true)
+            if (expanded) {
+                stack.notifications.forEach { entry ->
+                    val row = notificationRow(entry)
+                    group.addView(row, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(4) })
+                    if ((animateAll || animatePackage == stack.packageName || animateKey == entry.key) &&
+                        animatedRows < ANIMATED_STACK_LIMIT
+                    ) {
+                        animatedRows++
+                        row.alpha = 0f
+                        row.translationY = dp(12).toFloat()
+                        row.scaleY = 0.96f
+                        row.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .scaleY(1f)
+                            .setStartDelay((animatedRows - 1) * CASCADE_DELAY_MS)
+                            .setDuration(CARD_ANIMATION_MS)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(0.7f))
+                            .start()
                     }
-                })
-            } else if (expanded && stack.notifications.size > DEFAULT_VISIBLE_PER_APP) {
+                }
+            } else {
+                group.addView(createStackPreview(stack))
+            }
+
+            if (expanded && stack.notifications.size > 1) {
                 group.addView(TextView(context).apply {
                     text = context.getString(R.string.show_less)
-                    setTextColor(Color.rgb(175, 184, 255))
+                    setTextColor(accentColor())
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                    setPadding(dp(54), dp(10), dp(8), dp(6))
+                    setPadding(dp(50), dp(10), dp(8), dp(6))
                     setOnClickListener {
+                        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
                         expandedPackages.remove(stack.packageName)
                         updateExpandedContent()
                     }
@@ -338,7 +395,10 @@ class LockscreenOverlayManager(
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) })
         }
-        expandedScrollView?.post { expandedScrollView?.scrollTo(0, scrollY) }
+        expandedScrollView?.post {
+            if (scrollToBottom) expandedScrollView?.fullScroll(View.FOCUS_DOWN)
+            else expandedScrollView?.scrollTo(0, scrollY)
+        }
     }
 
     private fun createGroupHeader(stack: AppNotiStack, expanded: Boolean): View {
@@ -346,17 +406,18 @@ class LockscreenOverlayManager(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(4), dp(10))
-            isClickable = stack.notifications.size > DEFAULT_VISIBLE_PER_APP
+            isClickable = stack.notifications.size > 1
             if (isClickable) setOnClickListener {
                 if (expanded) expandedPackages.remove(stack.packageName)
                 else expandedPackages.add(stack.packageName)
-                updateExpandedContent(animateRows = !expanded)
+                performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                updateExpandedContent(animatePackage = if (!expanded) stack.packageName else null)
             }
         }
         val icon = ImageView(context).apply {
             setImageDrawable(stack.notifications.first().appIcon)
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = rounded(Color.WHITE, dp(9))
+            background = rounded(if (isNightMode()) Color.WHITE else Color.rgb(235, 236, 241), dp(9))
             clipToOutline = true
         }
         header.addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)).apply {
@@ -364,7 +425,7 @@ class LockscreenOverlayManager(
         })
         header.addView(TextView(context).apply {
             text = stack.appName
-            setTextColor(Color.WHITE)
+            setTextColor(primaryTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             maxLines = 1
@@ -375,17 +436,132 @@ class LockscreenOverlayManager(
             } else {
                 context.getString(R.string.notification_count, stack.notifications.size)
             }
-            setTextColor(Color.LTGRAY)
+            setTextColor(secondaryTextColor())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         })
         return header
     }
 
-    private fun notificationRow(entry: NotificationEntry): LinearLayout =
-        notificationContent(entry, compact = false).apply {
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            setOnClickListener { onNotificationClick(entry) }
+    private fun installRowSwipe(frame: FrameLayout, foreground: View, entry: NotificationEntry, compact: Boolean) {
+        frame.setOnTouchListener(object : View.OnTouchListener {
+            private var downX = 0f
+            private var downY = 0f
+            private var startTranslation = 0f
+            private var swiping = false
+
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        startTranslation = foreground.translationX
+                        swiping = false
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (kotlin.math.abs(dx) > dp(8) && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                            swiping = true
+                        }
+                        if (swiping) foreground.translationX = (startTranslation + dx).coerceIn(-frame.width.toFloat(), 0f)
+                        return true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (compact && -dy > dp(44) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                            expand()
+                        } else if (dx < -frame.width * FULL_SWIPE_FRACTION) {
+                            dismissRow(entry, frame)
+                        } else if (startTranslation < 0 && event.x > frame.width - dp(ACTION_REVEAL_DP)) {
+                            if (event.x > frame.width - dp(CLEAR_ACTION_WIDTH_DP)) dismissRow(entry, frame)
+                            else manageNotifications(entry.packageName)
+                        } else if (dx < -dp(SWIPE_REVEAL_THRESHOLD_DP)) {
+                            foreground.animate().translationX(-dp(ACTION_REVEAL_DP).toFloat())
+                                .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
+                        } else if (dx > dp(SWIPE_REVEAL_THRESHOLD_DP)) {
+                            foreground.animate().translationX(0f)
+                                .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
+                        } else if (!swiping) {
+                            onNotificationClick(entry)
+                        } else {
+                            foreground.animate().translationX(startTranslation)
+                                .setDuration(SWIPE_SETTLE_MS).setInterpolator(DecelerateInterpolator()).start()
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        foreground.animate().translationX(startTranslation)
+                            .setDuration(SWIPE_SETTLE_MS).start()
+                        return true
+                    }
+                }
+                return true
+            }
+        })
+    }
+
+    private fun createStackPreview(stack: AppNotiStack): FrameLayout {
+        val preview = FrameLayout(context).apply {
+            clipChildren = false
+            clipToPadding = false
         }
+        val entries = stack.notifications.takeLast(PREVIEW_STACK_SIZE + 1)
+        entries.dropLast(1).forEachIndexed { index, entry ->
+            val layer = notificationContent(entry, compact = false).apply {
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                background = rounded(cardBackground(), dp(18))
+                alpha = if (index == 0) 0.58f else 0.78f
+                scaleX = if (index == 0) 0.90f else 0.95f
+                scaleY = scaleX
+                translationY = dp(if (index == 0) 20 else 11).toFloat()
+                elevation = dp(index + 1).toFloat()
+            }
+            preview.addView(layer, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        entries.lastOrNull()?.let { entry ->
+            preview.addView(notificationRow(entry), FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        preview.setPadding(0, 0, 0, dp(if (entries.size > 1) 25 else 0))
+        return preview
+    }
+
+    private fun actionButton(label: Int, background: Int, action: () -> Unit) =
+        TextView(context).apply {
+            text = context.getString(label)
+            setTextColor(primaryTextColor())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(background)
+            setOnClickListener { action() }
+        }
+
+    private fun dismissRow(entry: NotificationEntry, row: View) {
+        row.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+        row.animate()
+            .translationX(-row.width.toFloat())
+            .alpha(0f)
+            .scaleY(0.85f)
+            .setDuration(DELETE_ANIMATION_MS)
+            .withEndAction { onNotificationDismiss(entry) }
+            .start()
+    }
+
+    private fun manageNotifications(packageName: String) {
+        context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
 
     private fun notificationContent(entry: NotificationEntry, compact: Boolean): LinearLayout {
         val card = LinearLayout(context).apply {
@@ -395,7 +571,7 @@ class LockscreenOverlayManager(
         val icon = ImageView(context).apply {
             setImageDrawable(entry.appIcon)
             scaleType = ImageView.ScaleType.CENTER_CROP
-            background = rounded(Color.WHITE, dp(10))
+            background = rounded(if (isNightMode()) Color.WHITE else Color.rgb(235, 236, 241), dp(10))
             clipToOutline = true
         }
         val iconSize = if (compact) dp(44) else dp(36)
@@ -405,76 +581,61 @@ class LockscreenOverlayManager(
         val textColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
-        if (entry.title.isNotBlank()) {
+        val isPrivate = entry.visibility != Notification.VISIBILITY_PUBLIC
+        val displayedTitle = if (isPrivate) entry.appName else entry.title
+        val displayedText = if (isPrivate) {
+            context.getString(R.string.private_notification)
+        } else {
+            entry.text
+        }
+        if (compact) {
             textColumn.addView(TextView(context).apply {
-                text = entry.title
-                setTextColor(Color.WHITE)
+                text = entry.appName
+                setTextColor(secondaryTextColor())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                maxLines = 1
+            })
+        }
+        if (displayedTitle.isNotBlank()) {
+            textColumn.addView(TextView(context).apply {
+                text = displayedTitle
+                setTextColor(primaryTextColor())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 15f)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 maxLines = 1
             })
         }
-        if (entry.text.isNotBlank()) {
+        if (displayedText.isNotBlank()) {
             textColumn.addView(TextView(context).apply {
-                text = entry.text
-                setTextColor(Color.rgb(221, 222, 226))
+                text = displayedText
+                setTextColor(secondaryTextColor())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                maxLines = if (compact) 2 else 4
+                maxLines = 3
             })
         }
-        if (entry.title.isBlank() && entry.text.isBlank()) {
+        if (displayedTitle.isBlank() && displayedText.isBlank()) {
             textColumn.addView(TextView(context).apply {
                 text = entry.appName
-                setTextColor(Color.WHITE)
+                setTextColor(primaryTextColor())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             })
         }
         card.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (!compact) {
-            card.addView(TextView(context).apply {
-                text = DateFormat.getTimeFormat(context).format(Date(entry.postedAt))
-                setTextColor(Color.LTGRAY)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setPadding(dp(8), 0, 0, 0)
-            })
-        }
-        return card
-    }
-
-    private fun installCompactGesture(view: View, latest: NotificationEntry) {
-        view.setOnTouchListener(object : View.OnTouchListener {
-            private var downX = 0f
-            private var downY = 0f
-
-            override fun onTouch(target: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.rawX
-                        downY = event.rawY
-                        return true
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = event.rawX - downX
-                        val dy = event.rawY - downY
-                        if (-dy > dp(44) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
-                            expand()
-                        } else {
-                            onNotificationClick(latest)
-                        }
-                        return true
-                    }
-                    MotionEvent.ACTION_CANCEL -> return true
-                }
-                return true
-            }
+        card.addView(TextView(context).apply {
+            text = DateFormat.getTimeFormat(context).format(Date(entry.postedAt))
+            setTextColor(secondaryTextColor())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(8), 0, 0, 0)
         })
+        return card
     }
 
     private fun expand() {
         val frame = root ?: return
         if (isExpanded || !keyguardManager.isKeyguardLocked) return
+        compactCard?.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         isExpanded = true
-        updateExpandedContent(animateRows = true)
+        updateExpandedContent(animateAll = true, scrollToBottom = true)
         val params = createLayoutParams(expanded = true)
         try {
             windowManager.updateViewLayout(frame, params)
@@ -500,16 +661,17 @@ class LockscreenOverlayManager(
             ?.translationY(0f)
             ?.alpha(1f)
             ?.setDuration(OVERLAY_ANIMATION_MS)
-            ?.setInterpolator(DecelerateInterpolator())
+            ?.setInterpolator(android.view.animation.OvershootInterpolator(0.65f))
             ?.start()
     }
 
     private fun collapse() {
         val frame = root ?: return
         if (!isExpanded) return
+        expandedPanel?.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
         isExpanded = false
         expandedPanel?.animate()
-            ?.translationY(dp(36).toFloat())
+            ?.translationY(context.resources.displayMetrics.heightPixels.toFloat())
             ?.alpha(0f)
             ?.setDuration(COLLAPSE_ANIMATION_MS)
             ?.setInterpolator(DecelerateInterpolator())
@@ -558,6 +720,29 @@ class LockscreenOverlayManager(
         isExpanded = false
     }
 
+    private fun latestNotification(): NotificationEntry? =
+        activeStacks.asSequence()
+            .flatMap { it.notifications.asSequence() }
+            .maxByOrNull { it.postedAt }
+
+    private fun isNightMode() =
+        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun cardBackground() =
+        if (isNightMode()) Color.argb(244, 38, 40, 47) else Color.argb(244, 248, 248, 252)
+
+    private fun sheetBackground() =
+        if (isNightMode()) Color.argb(248, 22, 23, 28) else Color.argb(248, 238, 239, 244)
+
+    private fun groupBackground() =
+        if (isNightMode()) Color.argb(228, 39, 41, 48) else Color.argb(232, 255, 255, 255)
+
+    private fun primaryTextColor() = if (isNightMode()) Color.WHITE else Color.rgb(27, 28, 32)
+
+    private fun secondaryTextColor() = if (isNightMode()) Color.LTGRAY else Color.rgb(93, 95, 102)
+
+    private fun accentColor() = if (isNightMode()) Color.rgb(175, 184, 255) else Color.rgb(66, 78, 210)
+
     private fun cancelAnimations(view: View) {
         view.animate().cancel()
         if (view is ViewGroup) {
@@ -579,13 +764,19 @@ class LockscreenOverlayManager(
         const val TAG = "LockscreenOverlay"
         const val KEYGUARD_POLL_INTERVAL_MS = 150L
         const val MAX_KEYGUARD_WAIT_COUNT = 40
-        const val BLUR_BEHIND_RADIUS = 32
-        const val DEFAULT_VISIBLE_PER_APP = 3
+        const val BLUR_BEHIND_RADIUS = 20
         const val ANIMATED_STACK_LIMIT = 6
         const val CASCADE_DELAY_MS = 35L
         const val CARD_ANIMATION_MS = 180L
         const val OVERLAY_ANIMATION_MS = 300L
         const val COLLAPSE_ANIMATION_MS = 220L
         const val STACK_UPDATE_DEBOUNCE_MS = 60L
+        const val PREVIEW_STACK_SIZE = 2
+        const val ACTION_REVEAL_DP = 176
+        const val CLEAR_ACTION_WIDTH_DP = 80
+        const val SWIPE_REVEAL_THRESHOLD_DP = 36
+        const val FULL_SWIPE_FRACTION = 0.42f
+        const val SWIPE_SETTLE_MS = 190L
+        const val DELETE_ANIMATION_MS = 200L
     }
 }

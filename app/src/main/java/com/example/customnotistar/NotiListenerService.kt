@@ -7,12 +7,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.graphics.drawable.ColorDrawable
+import android.graphics.Color
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 
 class NotiListenerService : NotificationListenerService() {
-    private val openNotificationReceiver = object : BroadcastReceiver() {
+    private val removeNotificationReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val key = intent.getStringExtra(EXTRA_NOTIFICATION_KEY) ?: return
             try {
@@ -27,11 +29,11 @@ class NotiListenerService : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
-        val filter = IntentFilter(ACTION_OPEN_NOTIFICATION)
+        val filter = IntentFilter(ACTION_REMOVE_NOTIFICATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(openNotificationReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            registerReceiver(removeNotificationReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
-            registerReceiver(openNotificationReceiver, filter)
+            registerReceiver(removeNotificationReceiver, filter)
         }
     }
 
@@ -68,7 +70,7 @@ class NotiListenerService : NotificationListenerService() {
             packageManager.getApplicationIcon(appInfo)
         } catch (exception: PackageManager.NameNotFoundException) {
             Log.w(TAG, "Could not load notification app icon: ${sbn.packageName}", exception)
-            return
+            ColorDrawable(Color.GRAY)
         }
 
         NotiRepository.put(
@@ -80,19 +82,20 @@ class NotiListenerService : NotificationListenerService() {
                 title = title,
                 text = text,
                 postedAt = sbn.postTime,
-                contentIntent = notification.contentIntent
+                contentIntent = notification.contentIntent,
+                visibility = notification.visibility
             )
         )
     }
 
     override fun onDestroy() {
-        unregisterReceiver(openNotificationReceiver)
+        unregisterReceiver(removeNotificationReceiver)
         super.onDestroy()
     }
 
     private companion object {
         const val TAG = "NotiListenerService"
-        const val ACTION_OPEN_NOTIFICATION = "com.example.customnotistar.OPEN_NOTIFICATION"
+        const val ACTION_REMOVE_NOTIFICATION = "com.example.customnotistar.REMOVE_NOTIFICATION"
         const val EXTRA_NOTIFICATION_KEY = "notification_key"
     }
 }

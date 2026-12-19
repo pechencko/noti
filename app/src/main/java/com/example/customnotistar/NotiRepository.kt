@@ -27,13 +27,13 @@ object NotiRepository {
         mutableStacks.value = entries.values
             .groupBy { it.packageName }
             .map { (packageName, notifications) ->
-                val sorted = notifications.sortedByDescending { it.postedAt }
+                val sorted = notifications.sortedBy { it.postedAt }
                 AppNotiStack(
                     packageName = packageName,
                     appName = sorted.first().appName,
                     notifications = sorted
                 )
             }
-            .sortedByDescending { it.notifications.first().postedAt }
+            .sortedBy { it.notifications.last().postedAt }
     }
 }

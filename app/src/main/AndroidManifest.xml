@@ -14,6 +14,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".NotificationOpenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Theme.MiniNotiStar.Unlock" />
+
         <service
             android:name=".NotiListenerService"
             android:exported="true"

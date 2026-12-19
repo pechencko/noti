@@ -11,7 +11,8 @@ data class NotificationEntry(
     val title: String,
     val text: String,
     val postedAt: Long,
-    val contentIntent: PendingIntent?
+    val contentIntent: PendingIntent?,
+    val visibility: Int
 )
 
 data class AppNotiStack(

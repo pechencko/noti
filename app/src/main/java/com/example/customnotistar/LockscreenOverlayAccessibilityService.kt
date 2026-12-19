@@ -33,20 +33,11 @@ class LockscreenOverlayAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        overlayManager = LockscreenOverlayManager(this) { entry ->
-            try {
-                entry.contentIntent?.send()
-            } catch (exception: android.app.PendingIntent.CanceledException) {
-                Log.w(TAG, "Notification content intent is no longer available: ${entry.key}", exception)
-            } finally {
-                NotiRepository.remove(entry.key)
-                sendBroadcast(
-                    Intent(ACTION_OPEN_NOTIFICATION)
-                        .setPackage(packageName)
-                        .putExtra(EXTRA_NOTIFICATION_KEY, entry.key)
-                )
-            }
-        }
+        overlayManager = LockscreenOverlayManager(
+            context = this,
+            onNotificationClick = ::openNotification,
+            onNotificationDismiss = ::dismissNotification
+        )
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -68,6 +59,31 @@ class LockscreenOverlayAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) = Unit
 
+    private fun openNotification(entry: NotificationEntry) {
+        val pendingIntent = entry.contentIntent ?: return
+        try {
+            startActivity(
+                Intent(this, NotificationOpenActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(NotificationOpenActivity.EXTRA_PENDING_INTENT, pendingIntent)
+                    .putExtra(NotificationOpenActivity.EXTRA_NOTIFICATION_KEY, entry.key)
+            )
+        } catch (exception: SecurityException) {
+            Log.e(TAG, "Could not request unlock to open notification: ${entry.key}", exception)
+        } catch (exception: android.content.ActivityNotFoundException) {
+            Log.e(TAG, "Notification unlock activity is not available", exception)
+        }
+    }
+
+    private fun dismissNotification(entry: NotificationEntry) {
+        NotiRepository.remove(entry.key)
+        sendBroadcast(
+            Intent(ACTION_REMOVE_NOTIFICATION)
+                .setPackage(packageName)
+                .putExtra(EXTRA_NOTIFICATION_KEY, entry.key)
+        )
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
@@ -79,7 +95,7 @@ class LockscreenOverlayAccessibilityService : AccessibilityService() {
 
     private companion object {
         const val TAG = "LockscreenOverlayService"
-        const val ACTION_OPEN_NOTIFICATION = "com.example.customnotistar.OPEN_NOTIFICATION"
+        const val ACTION_REMOVE_NOTIFICATION = "com.example.customnotistar.REMOVE_NOTIFICATION"
         const val EXTRA_NOTIFICATION_KEY = "notification_key"
     }
 }

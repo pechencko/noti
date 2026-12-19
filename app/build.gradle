@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace 'com.example.customnotistar'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.example.customnotistar'
         minSdk 29
-        targetSdk 34
+        targetSdk 36
         versionCode 1
         versionName '1.0'
     }
@@ -22,6 +22,24 @@ android {
 
     kotlinOptions {
         jvmTarget = '17'
+    }
+
+    signingConfigs {
+        release {
+            if (System.getenv('KEYSTORE_FILE')) {
+                storeFile file(System.getenv('KEYSTORE_FILE'))
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig = System.getenv('KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
+        }
     }
 }
 

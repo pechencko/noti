@@ -1,0 +1,6 @@
+<resources>
+    <color name="noti_surface">#121318</color>
+    <color name="noti_text">#F1F0F6</color>
+    <color name="noti_muted">#C2C2CC</color>
+    <color name="noti_accent">#AEB8FF</color>
+</resources>

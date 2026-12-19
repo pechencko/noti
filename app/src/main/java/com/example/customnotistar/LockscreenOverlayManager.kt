@@ -471,10 +471,27 @@ class LockscreenOverlayManager(
                 })
             }
 
+            val animatePreview = !expanded &&
+                (animateAll || animatePackage == stack.packageName ||
+                    visibleStack.notifications.any { it.key in animateKeys })
+            if (animatePreview) {
+                group.alpha = 0f
+                group.translationY = dp(24).toFloat()
+                group.scaleY = 0.98f
+            }
             list.addView(group, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(12) })
+            if (animatePreview) {
+                group.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .scaleY(1f)
+                    .setDuration(CARD_ANIMATION_MS)
+                    .setInterpolator(DecelerateInterpolator(1.4f))
+                    .start()
+            }
         }
         expandedScrollView?.post {
             if (scrollToBottom) expandedScrollView?.fullScroll(View.FOCUS_DOWN)

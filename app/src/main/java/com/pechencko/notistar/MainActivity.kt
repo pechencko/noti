@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -14,12 +15,14 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -41,14 +44,14 @@ class MainActivity : Activity() {
         })
 
         col.addView(TextView(this).apply {
-            text = "NotiStar больше не подменяет экран блокировки. Уведомления остаются системными и отображаются на настоящем экране Samsung."
+            text = "Штатный экран блокировки Samsung остаётся видимым. Поверх него показывается только капсула NotiStar с уведомлениями; часы и элементы системной блокировки не заменяются."
             textSize = 16f
             setTextColor(0xFFE0E4EF.toInt())
             setPadding(0, dp(16), 0, dp(8))
         })
 
         col.addView(TextView(this).apply {
-            text = "Чтобы настроить их показ: Настройки Samsung → Уведомления → Уведомления на экране блокировки. Android не разрешает обычным приложениям менять внешний вид системного экрана блокировки."
+            text = "Включи доступ к уведомлениям и показ поверх окон. Затем заблокируй телефон и включи экран — капсула появится поверх настоящего экрана Samsung."
             textSize = 14f
             setTextColor(0xFFB7C0D8.toInt())
             setPadding(0, dp(4), 0, dp(12))
@@ -75,15 +78,27 @@ class MainActivity : Activity() {
             col.addView(b, lp)
         }
 
-        btn("Открыть настройки уведомлений") {
+        btn("1. Доступ к уведомлениям") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        btn("2. Показ поверх других окон") {
             startActivity(
-                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
         }
-        btn("Разрешить уведомления для теста") {
+        btn("3. Разрешить уведомления приложения") {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+
+        col.addView(Switch(this).apply {
+            text = "Капсула на экране блокировки"
+            setTextColor(Color.WHITE)
+            isChecked = Prefs.enabled(this@MainActivity)
+            setOnCheckedChangeListener { _, enabled ->
+                Prefs.setEnabled(this@MainActivity, enabled)
+            }
+            setPadding(0, dp(16), 0, dp(6))
+        })
 
         btn("Отправить тестовые уведомления") { sendTest() }
 
@@ -95,8 +110,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val manager = getSystemService(NotificationManager::class.java)
+        val listener = manager.isNotificationListenerAccessGranted(
+            ComponentName(this, NotiListener::class.java)
+        )
+        val overlay = Settings.canDrawOverlays(this)
         val post = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        status.text = "Уведомления для теста: " + mark(post)
+        status.text = "Доступ к уведомлениям: ${mark(listener)}" +
+            "\nПоверх других окон: ${mark(overlay)}" +
+            "\nУведомления приложения: ${mark(post)}"
     }
 
     private fun mark(ok: Boolean) = if (ok) "✅" else "❌"

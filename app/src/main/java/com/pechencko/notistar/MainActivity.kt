@@ -76,7 +76,10 @@ class MainActivity : Activity() {
         }
 
         btn("Открыть настройки уведомлений") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_SETTINGS))
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
         }
         btn("Разрешить уведомления для теста") {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -97,6 +100,9 @@ class MainActivity : Activity() {
     }
 
     private fun mark(ok: Boolean) = if (ok) "✅" else "❌"
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     private fun sendTest() {
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {

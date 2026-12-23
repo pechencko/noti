@@ -3,6 +3,7 @@ package com.pechencko.notistar
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context

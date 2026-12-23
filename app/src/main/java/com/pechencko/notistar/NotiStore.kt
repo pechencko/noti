@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 object NotiStore {
+    private const val TAG = "NotiStore"
     private const val HISTORY_KEY = "history"
     private const val MAX_HISTORY = 500
     private val items = LinkedHashMap<String, NotiItem>()
@@ -23,13 +26,21 @@ object NotiStore {
             "notification_history",
             Context.MODE_PRIVATE
         )
-        val saved = preferences?.getString(HISTORY_KEY, null) ?: return
-        val history = JSONArray(saved)
+        val store = checkNotNull(preferences)
+        val saved = store.getString(HISTORY_KEY, null) ?: return
+        val history = try {
+            JSONArray(saved)
+        } catch (e: JSONException) {
+            Log.e(TAG, "Failed to read notification history", e)
+            store.edit().remove(HISTORY_KEY).apply()
+            return
+        }
         for (index in 0 until history.length()) {
             val item = decode(history.optJSONObject(index) ?: continue) ?: continue
             items[item.key] = item
         }
         trimHistory()
+        persistHistory()
     }
 
     @Synchronized

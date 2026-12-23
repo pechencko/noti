@@ -6,23 +6,15 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Shader
-import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -32,149 +24,137 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val col = LinearLayout(this).apply {
+        val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(48), dp(20), dp(24))
         }
 
-        col.addView(TextView(this).apply {
+        column.addView(TextView(this).apply {
             text = "NotiStar"
             textSize = 26f
             setTextColor(Color.WHITE)
         })
 
-        col.addView(TextView(this).apply {
-            text = "Штатный экран блокировки Samsung остаётся видимым. Поверх него показывается только капсула NotiStar с уведомлениями; часы и элементы системной блокировки не заменяются."
+        column.addView(TextView(this).apply {
+            text = "Приложение использует штатные системные уведомления Samsung. Оно не запускает собственный экран блокировки, не рисует поверх него и не запрашивает доступ «поверх других окон»."
             textSize = 16f
             setTextColor(0xFFE0E4EF.toInt())
-            setPadding(0, dp(16), 0, dp(8))
-        })
-
-        col.addView(TextView(this).apply {
-            text = "Включи доступ к уведомлениям и показ поверх окон. Затем заблокируй телефон и включи экран — капсула появится поверх настоящего экрана Samsung."
-            textSize = 14f
-            setTextColor(0xFFB7C0D8.toInt())
-            setPadding(0, dp(4), 0, dp(12))
-        })
-
-        col.addView(TextView(this).apply {
-            text = "История хранится только на телефоне (до 500 уведомлений) и не отправляется в сеть. Очистить её можно кнопкой «Очистить всё» в панели."
-            textSize = 14f
-            setTextColor(0xFFB7C0D8.toInt())
-            setPadding(0, dp(4), 0, dp(12))
+            setPadding(0, dp(16), 0, dp(12))
         })
 
         status = TextView(this).apply {
             textSize = 15f
             setTextColor(0xFFC8D2F5.toInt())
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(4), 0, dp(8))
         }
-        col.addView(status)
+        column.addView(status)
 
-        fun btn(label: String, onClick: () -> Unit) {
-            val b = Button(this).apply {
+        fun button(label: String, action: () -> Unit) {
+            val view = Button(this).apply {
                 text = label
                 isAllCaps = false
-                setOnClickListener { onClick() }
+                setOnClickListener { action() }
             }
-            val lp = LinearLayout.LayoutParams(
+            val layout = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.topMargin = dp(10)
-            col.addView(b, lp)
+            layout.topMargin = dp(10)
+            column.addView(view, layout)
         }
 
-        btn("1. Доступ к уведомлениям") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
-        btn("2. Показ поверх других окон") {
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
-        }
-        btn("3. Разрешить уведомления приложения") {
+        button("Разрешить уведомления") {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-
-        col.addView(Switch(this).apply {
-            text = "Капсула на экране блокировки"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.enabled(this@MainActivity)
-            setOnCheckedChangeListener { _, enabled ->
-                Prefs.setEnabled(this@MainActivity, enabled)
+        button("Настройки уведомлений Samsung") {
+            try {
+                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                })
+            } catch (exception: Exception) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_SETTINGS))
             }
-            setPadding(0, dp(16), 0, dp(6))
-        })
+        }
+        button("Отправить тестовые уведомления") {
+            sendTestNotifications()
+        }
 
-        btn("Отправить тестовые уведомления") { sendTest() }
-
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(0xFF0F1115.toInt())
-            addView(col)
-        })
+        setContentView(
+            ScrollView(this).apply {
+                setBackgroundColor(0xFF0F1115.toInt())
+                addView(column)
+            }
+        )
     }
 
     override fun onResume() {
         super.onResume()
-        val manager = getSystemService(NotificationManager::class.java)
-        val listener = manager.isNotificationListenerAccessGranted(
-            ComponentName(this, NotiListener::class.java)
-        )
-        val overlay = Settings.canDrawOverlays(this)
-        val post = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        status.text = "Доступ к уведомлениям: ${mark(listener)}" +
-            "\nПоверх других окон: ${mark(overlay)}" +
-            "\nУведомления приложения: ${mark(post)}"
+        val allowed = checkSelfPermission(
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        status.text = "Разрешение уведомлений: " + if (allowed) "✅" else "❌"
     }
-
-    private fun mark(ok: Boolean) = if (ok) "✅" else "❌"
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
-    private fun sendTest() {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+    private fun sendTestNotifications() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             return
         }
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel("test", "Тест", NotificationManager.IMPORTANCE_DEFAULT)
-        )
-        val tap = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val samples = listOf(
-            "Полина" to "Это да, но в данном случае особого резонанса не случилось, так что скорее всего все закончится на выговоре",
-            "ДР?!: vess Амням" to "Чуть не придавило жимом ногами",
-            "Yellow Arrow" to "Ты кстати как? Сдал?"
-        )
-        samples.forEachIndexed { i, (t, b) ->
-            val n = Notification.Builder(this, "test")
-                .setSmallIcon(R.drawable.ic_stat)
-                .setColor(0xFF2AABEE.toInt())
-                .setContentTitle(t)
-                .setContentText(b)
-                .setContentIntent(tap)
-                .setAutoCancel(true)
-                .build()
-            nm.notify(100 + i, n)
-        }
 
-        val bmp = Bitmap.createBitmap(600, 900, Bitmap.Config.ARGB_8888)
-        val paint = Paint().apply {
-            shader = LinearGradient(0f, 0f, 600f, 900f, 0xFF5B6BC8.toInt(), 0xFF1B1F3A.toInt(), Shader.TileMode.CLAMP)
+        val manager = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            "lockscreen",
+            "Уведомления экрана блокировки",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Краткие системные карточки на экране блокировки"
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            enableLights(true)
+            enableVibration(true)
         }
-        Canvas(bmp).drawRect(0f, 0f, 600f, 900f, paint)
-        val pic = Notification.Builder(this, "test")
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Снимок экрана сохранен")
-            .setContentText("Коснитесь здесь для просмотра снимка экрана.")
-            .setStyle(Notification.BigPictureStyle().bigPicture(bmp))
-            .setContentIntent(tap)
-            .setAutoCancel(true)
-            .build()
-        nm.notify(200, pic)
+        manager.createNotificationChannel(channel)
+
+        val samples = listOf(
+            Triple("telegram", "Полина", "Это да, но в данном случае особого резонанса не случилось"),
+            Triple("telegram", "ДР?!: vess Амням", "Чуть не придавило жимом ногами"),
+            Triple("telegram", "Yellow Arrow", "Ты кстати как? Сдал?")
+        )
+
+        samples.forEachIndexed { index, (group, title, text) ->
+            val intent = PendingIntent.getActivity(
+                this,
+                index,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = Notification.Builder(this, channel.id)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setCategory(Notification.CATEGORY_MESSAGE)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setGroup("notistar-$group")
+                .setContentIntent(intent)
+                .setStyle(
+                    Notification.MessagingStyle(
+                        Notification.MessagingStyle.Person.Builder("Я").build()
+                    )
+                        .setConversationTitle(title)
+                        .addMessage(
+                            text,
+                            System.currentTimeMillis() - index * 1000L,
+                            Notification.MessagingStyle.Person.Builder(title).build()
+                        )
+                )
+                .build()
+            manager.notify(100 + index, notification)
+        }
     }
 }

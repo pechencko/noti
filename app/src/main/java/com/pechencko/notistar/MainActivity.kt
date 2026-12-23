@@ -6,7 +6,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -15,14 +14,12 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
-import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -38,9 +35,23 @@ class MainActivity : Activity() {
         }
 
         col.addView(TextView(this).apply {
-            text = "NotiStar iOS"
+            text = "NotiStar"
             textSize = 26f
             setTextColor(Color.WHITE)
+        })
+
+        col.addView(TextView(this).apply {
+            text = "NotiStar больше не подменяет экран блокировки. Уведомления остаются системными и отображаются на настоящем экране Samsung."
+            textSize = 16f
+            setTextColor(0xFFE0E4EF.toInt())
+            setPadding(0, dp(16), 0, dp(8))
+        })
+
+        col.addView(TextView(this).apply {
+            text = "Чтобы настроить их показ: Настройки Samsung → Уведомления → Уведомления на экране блокировки. Android не разрешает обычным приложениям менять внешний вид системного экрана блокировки."
+            textSize = 14f
+            setTextColor(0xFFB7C0D8.toInt())
+            setPadding(0, dp(4), 0, dp(12))
         })
 
         status = TextView(this).apply {
@@ -64,34 +75,14 @@ class MainActivity : Activity() {
             col.addView(b, lp)
         }
 
-        btn("1. Доступ к уведомлениям") {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        btn("Открыть настройки уведомлений") {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_SETTINGS))
         }
-        btn("2. Показ поверх других окон") {
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
-        }
-        btn("3. Разрешить уведомления приложения") {
+        btn("Разрешить уведомления для теста") {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
-        btn("4. Батарея: без ограничений") {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
-
-        val sw = Switch(this).apply {
-            text = "Экран блокировки включён"
-            setTextColor(Color.WHITE)
-            isChecked = Prefs.enabled(this@MainActivity)
-            setOnCheckedChangeListener { _, v -> Prefs.setEnabled(this@MainActivity, v) }
-            setPadding(0, dp(16), 0, dp(6))
-        }
-        col.addView(sw)
 
         btn("Отправить тестовые уведомления") { sendTest() }
-        btn("Предпросмотр экрана блокировки") {
-            startActivity(Intent(this, LockActivity::class.java))
-        }
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(0xFF0F1115.toInt())
@@ -101,13 +92,8 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        val nm = getSystemService(NotificationManager::class.java)
-        val listener = nm.isNotificationListenerAccessGranted(ComponentName(this, NotiListener::class.java))
-        val overlay = Settings.canDrawOverlays(this)
         val post = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        status.text = "Доступ к уведомлениям: " + mark(listener) +
-            "\nПоверх других окон: " + mark(overlay) +
-            "\nУведомления приложения: " + mark(post)
+        status.text = "Уведомления для теста: " + mark(post)
     }
 
     private fun mark(ok: Boolean) = if (ok) "✅" else "❌"

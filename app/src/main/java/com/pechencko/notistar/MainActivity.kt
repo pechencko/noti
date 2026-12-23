@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Person
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -72,7 +73,7 @@ class MainActivity : Activity() {
                     putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                 })
             } catch (exception: Exception) {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_SETTINGS))
+                startActivity(Intent(Settings.ACTION_SETTINGS))
             }
         }
         button("Отправить тестовые уведомления") {
@@ -144,13 +145,13 @@ class MainActivity : Activity() {
                 .setContentIntent(intent)
                 .setStyle(
                     Notification.MessagingStyle(
-                        Notification.MessagingStyle.Person.Builder("Я").build()
+                        Person.Builder().setName("Я").build()
                     )
                         .setConversationTitle(title)
                         .addMessage(
                             text,
                             System.currentTimeMillis() - index * 1000L,
-                            Notification.MessagingStyle.Person.Builder(title).build()
+                            Person.Builder().setName(title).build()
                         )
                 )
                 .build()

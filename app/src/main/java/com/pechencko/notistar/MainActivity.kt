@@ -57,6 +57,13 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, dp(12))
         })
 
+        col.addView(TextView(this).apply {
+            text = "История хранится только на телефоне (до 500 уведомлений) и не отправляется в сеть. Очистить её можно кнопкой «Очистить всё» в панели."
+            textSize = 14f
+            setTextColor(0xFFB7C0D8.toInt())
+            setPadding(0, dp(4), 0, dp(12))
+        })
+
         status = TextView(this).apply {
             textSize = 15f
             setTextColor(0xFFC8D2F5.toInt())

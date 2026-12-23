@@ -13,12 +13,19 @@ private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
 fun fmtTime(t: Long): String = timeFmt.format(Date(t))
 
 fun NotiItem.iconDrawable(ctx: Context): Drawable? {
-    val d = (try {
+    val small = try {
         smallIcon?.loadDrawable(ctx)
     } catch (e: Exception) {
         null
-    }) ?: return null
-    val c = if (color != 0) color else 0xFFDDE1EA.toInt()
-    d.mutate().setTint(c)
+    }
+    val d = small ?: try {
+        ctx.packageManager.getApplicationIcon(pkg)
+    } catch (e: Exception) {
+        return null
+    }
+    if (small != null) {
+        val c = if (color != 0) color else 0xFFDDE1EA.toInt()
+        d.mutate().setTint(c)
+    }
     return d
 }

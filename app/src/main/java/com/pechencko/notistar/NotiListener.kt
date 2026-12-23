@@ -62,6 +62,7 @@ class NotiListener : NotificationListenerService() {
     }
 
     private fun syncAll() {
+        NotiStore.initialize(this)
         val list = try {
             activeNotifications?.toList() ?: emptyList()
         } catch (e: Exception) {
@@ -72,11 +73,11 @@ class NotiListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val item = build(sbn)
-        if (item != null) NotiStore.put(item) else NotiStore.remove(sbn.key)
+        if (item != null) NotiStore.put(item) else NotiStore.archive(sbn.key)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        NotiStore.remove(sbn.key)
+        NotiStore.archive(sbn.key)
     }
 
     fun dismiss(keys: Collection<String>) {

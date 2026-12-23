@@ -3,6 +3,7 @@ package com.pechencko.notistar
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,6 +21,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -306,11 +308,25 @@ class LockActivity : Activity() {
 
     private fun openNotification(item: NotiItem) {
         val go = {
-            try {
+            val opened = try {
                 item.contentIntent?.send()
-            } catch (e: Exception) {
+                item.contentIntent != null
+            } catch (e: PendingIntent.CanceledException) {
+                false
             }
-            if (item.autoCancel && item.clearable) dismissKeys(listOf(item.key))
+            if (!opened) {
+                val launchIntent = packageManager.getLaunchIntentForPackage(item.pkg)
+                if (launchIntent == null) {
+                    Toast.makeText(this, "Не удалось открыть приложение", Toast.LENGTH_SHORT).show()
+                } else {
+                    try {
+                        startActivity(launchIntent)
+                    } catch (e: ActivityNotFoundException) {
+                        Toast.makeText(this, "Не удалось открыть приложение", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            if (item.active && item.autoCancel && item.clearable) dismissKeys(listOf(item.key))
             finish()
         }
         unlockThen(go)

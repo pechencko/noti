@@ -17,5 +17,6 @@ data class NotiItem(
     val pictureIcon: Icon?,
     val contentIntent: PendingIntent?,
     val clearable: Boolean,
-    val autoCancel: Boolean
+    val autoCancel: Boolean,
+    val active: Boolean = true
 )
